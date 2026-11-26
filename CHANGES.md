@@ -1,5 +1,13 @@
 # Change log
 
+## 2026-11-08 â€” EXP-003 extended PPO learning curve
+
+- Added `vertex.learning.learning_curve`, a headless runner that keeps the baseline PPO/environment configuration, logs compact per-rollout policy/action/episode/training summaries, and saves checkpoints after the optimizer update at the requested nearest rollout boundaries.
+- Verified instrumentation against plain PPO on a seeded short run: sampled/applied action arrays and final policy parameters matched exactly. Added boundary-resolution and parity tests.
+- Ran five independent 1,000,000-step requests (seeds 7â€“11), each collecting 1,000,064 steps, and evaluated each milestone on seeds 1000â€“1009. No successful touchdown was observed; the policy transitioned from early out-of-bounds failures to time-limit hovering.
+- Preserved original baseline checkpoint and CSV hashes. See `Docs/experiments/EXP-003_LEARNING_CURVE.md` for per-seed results, action distributions, controlled policy probes, limitations, and the recommended next analysis.
+- Full test suite after implementation: 58 passed. This experiment does not support a physical flight or safety claim.
+
 ## 2026-11-07 â€” EXP-002 training-time exploration audit
 
 - Added opt-in headless training JSONL diagnostics for sampled pre-clip actions, applied actions, clipping flags, policy means/stds, pre-action observation/state, rewards, terminal state, global timestep, rollout, and episode identifier. Default training remains uninstrumented.
@@ -99,3 +107,18 @@
 - GPU: NVIDIA GeForce RTX 3050 Laptop GPU, driver 616.56, CUDA UMD 13.4 as shown by `nvidia-smi`. No GPU use or speed claim was made.
 - Package versions installed in `.venv`: pytest 9.2.0 and the package. Runtime dependencies: none.
 - WMI access was denied; GPU inventory came from `nvidia-smi`. No prior project virtual environment was present. PyTorch/CUDA compatibility remains unchecked because M0/M1 do not require it.
+
+## 2026-11-08 — EXP-004 objective and critic audit
+
+- Counted training terminal events from all five EXP-003 rollout summary JSONL files: 5 successes, 765 unstable touchdowns, 978 out-of-bounds terminations, and 9,570 time-limit truncations across 11,318 completed episodes.
+- Probed all five final critics on identical hover observations, reference-controller descent states, and actual time-limit terminal observations; preserved full values in `runs/exp-003-learning-curve/exp-004-critic-and-events.json`.
+- Inspected installed SB3/Gymnasium truncation handling and documented finite-horizon timeout bootstrapping mismatch.
+- Corrected finite versus infinite-horizon return projections and documented a gamma=.999 multi-seed experiment as a justified next test. No training or simulator changes were made. See `Docs/experiments/EXP-004_OBJECTIVE_AND_CRITIC_AUDIT.md`.
+
+## 2026-11-08 — EXP-005 gamma=.999 and graphical workflow
+
+- Added a gamma parameter to the existing learning-curve runner while preserving .99 as its default; ran five independent gamma=.999 CPU PPO trainings (seeds 7–11), 1,000,064 steps each, with four checkpoint evaluations on seeds 1000–1009.
+- Recorded experiment configuration and per-run metadata, rollout summaries, checkpoints, diagnostics, and evaluation traces under `runs/exp-005-long-horizon/`.
+- Added reusable static Matplotlib analysis in `scripts/plot_learning_curve.py`; generated 11 EXP-003 plots and 17 EXP-005/comparison plots in both requested run and documentation figure directories.
+- EXP-005 produced no training or deterministic evaluation landing successes. Four final policies time-limited in hover/drift; one had unstable touchdowns. The pre-registered gamma hypothesis was classified as unsupported. No subsequent experiment was started.
+- See `Docs/experiments/EXP-005_LONG_HORIZON_TRAINING.md` and `Docs/experiments/GRAPHICAL_ANALYSIS_WORKFLOW.md`.

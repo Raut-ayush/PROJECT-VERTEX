@@ -115,6 +115,10 @@ Exit criteria:
 - Failure modes can be identified from metrics.
 - The result is honestly reported, even if the initial policy fails.
 
+#### Current learning assessment (2026-11-08)
+
+EXP-003 ran the unchanged PPO configuration for 1,000,000 requested steps with seeds 7–11 and evaluated four rollout-boundary checkpoints per run. All 200 deterministic fixed-seed evaluations had zero successful landings. The policy transitioned from early out-of-bounds failures to time-limit hovering. Controlled probes show state-dependent outputs, but the policies did not descend to the landing surface. See `Docs/experiments/EXP-003_LEARNING_CURVE.md`. The next proposed task is an analysis-only reward/termination comparison of hovering and successful landing; do not launch another training experiment automatically.
+
 ### M5 — Optional visualization
 
 **Goal:** Visualize selected evaluation episodes without affecting training speed.

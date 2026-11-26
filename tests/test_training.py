@@ -4,8 +4,10 @@ import numpy as np
 import pytest
 import torch
 from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import BaseCallback, CallbackList
 
 from vertex.learning.evaluate import evaluate_checkpoint
+from vertex.learning.learning_curve import LearningCurvePPO, RolloutSummaryCallback, nearest_rollout_boundaries
 from vertex.learning.train import TrainingConfig, _build_parser, train_ppo
 from vertex.environment import LandingEnv
 
@@ -158,4 +160,78 @@ def test_training_diagnostics_preserve_seeded_ppo_updates(tmp_path):
         if previous_done:
             expected_observation, _ = replay_env.reset()
     replay_env.close()
+
+
+def test_learning_curve_instrumentation_preserves_short_ppo_update(tmp_path):
+    class ActionTraceCallback(BaseCallback):
+        def __init__(self):
+            super().__init__()
+            self.actions = []
+
+        def _on_step(self):
+            self.actions.append(
+                (
+                    np.asarray(self.locals["actions"]).copy(),
+                    np.asarray(self.locals["clipped_actions"]).copy(),
+                )
+            )
+            return True
+
+    training = TrainingConfig(total_timesteps=128, seed=41, n_steps=64, batch_size=32, n_epochs=1)
+    plain_env = LandingEnv()
+    measured_env = LandingEnv()
+    plain = PPO(
+        "MlpPolicy", plain_env, seed=training.seed, device="cpu", n_steps=training.n_steps,
+        batch_size=training.batch_size, n_epochs=training.n_epochs, gamma=training.gamma,
+        policy_kwargs={"net_arch": list(training.hidden_layers)}, verbose=0,
+    )
+    plain_trace = ActionTraceCallback()
+    plain.learn(total_timesteps=128, progress_bar=False, callback=plain_trace)
+    plain_state = {name: parameter.detach().clone() for name, parameter in plain.policy.state_dict().items()}
+    plain_env.close()
+    run_path = tmp_path / "learning-curve"
+    (run_path / "checkpoints").mkdir(parents=True)
+    measured = LearningCurvePPO(
+        "MlpPolicy", measured_env, run_path=run_path, targets={128: 128},
+        seed=training.seed, device="cpu", n_steps=training.n_steps,
+        batch_size=training.batch_size, n_epochs=training.n_epochs, gamma=training.gamma,
+        policy_kwargs={"net_arch": list(training.hidden_layers)}, verbose=0,
+    )
+    callback = RolloutSummaryCallback()
+    measured_trace = ActionTraceCallback()
+    measured.rollout_callback = callback
+    measured._summary_stream = (run_path / "rollout_summaries.jsonl").open("w", encoding="utf-8")
+    try:
+        measured.learn(
+            total_timesteps=128,
+            progress_bar=False,
+            callback=CallbackList([callback, measured_trace]),
+        )
+    finally:
+        measured._summary_stream.close()
+        measured_env.close()
+
+    for name, parameter in plain_state.items():
+        torch.testing.assert_close(parameter, measured.policy.state_dict()[name], rtol=0, atol=0)
+    assert len(plain_trace.actions) == len(measured_trace.actions) == 128
+    for (plain_sampled, plain_applied), (measured_sampled, measured_applied) in zip(
+        plain_trace.actions, measured_trace.actions, strict=True
+    ):
+        np.testing.assert_array_equal(plain_sampled, measured_sampled)
+        np.testing.assert_array_equal(plain_applied, measured_applied)
+    assert (run_path / "checkpoints" / "step_000000128.zip").is_file()
+    records = [json.loads(line) for line in (run_path / "rollout_summaries.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [record["global_timestep"] for record in records] == [64, 128]
+    assert all(len(record["policy_mean_by_channel"]) == 3 for record in records)
+    assert all(len(record["sampled_action_clipped_rate_by_channel"]) == 3 for record in records)
+    assert all("train/approx_kl" in record["training_metrics"] for record in records)
+
+
+def test_learning_curve_rollout_boundaries_use_nearest_and_round_final_tie_upward():
+    assert nearest_rollout_boundaries((10_000, 100_000, 300_000, 1_000_000), 128) == {
+        10_000: 9_984,
+        100_000: 99_968,
+        300_000: 300_032,
+        1_000_000: 1_000_064,
+    }
 
